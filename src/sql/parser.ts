@@ -1,4 +1,11 @@
-import { dataTypeAliases, reservedWords, type ComparisonOperator, type SortDirection } from "../enums";
+import {
+	dataTypeAliases,
+	reservedWords,
+	storageFormats,
+	type ComparisonOperator,
+	type SortDirection,
+	type StorageFormat,
+} from "../enums";
 import { fromHex } from "../utility/bytes";
 import type {
 	AlterAction,
@@ -360,6 +367,9 @@ export class Parser {
 			this.acceptOperator("=");
 			if (option === "SHARDS") {
 				statement.shards = this.number();
+			} else if (option === "STORAGE" || option === "FORMAT" || option === "ROW_FORMAT") {
+				const value = this.parseStorageFormat();
+				if (value !== undefined) statement.storage = value;
 			} else {
 				this.advance();
 			}
@@ -397,6 +407,18 @@ export class Parser {
 		this.advance();
 		if (token.kind === "number") return token.value !== "0";
 		return token.upper === "ON" || token.upper === "TRUE";
+	}
+
+	/** JSON, COMPACT or PACKED, as a word or a string. MySQL's ROW_FORMAT values that aren't Sequel's are ignored. */
+	private parseStorageFormat(): Maybe<StorageFormat> {
+		const token = this.advance();
+		const value = token.kind === "string" ? token.value.upper() : token.upper;
+		if (value === "JSON" || value === "DYNAMIC" || value === "DEFAULT")
+			return value === "JSON" ? "JSON" : undefined;
+		if (value === "COMPACT") return "COMPACT";
+		if (value === "PACKED" || value === "BINARY" || value === "COMPRESSED") return "PACKED";
+		if (token.kind === "word" && storageFormats.includes(<StorageFormat>value)) return <StorageFormat>value;
+		return undefined;
 	}
 
 	private parseLock(): LockStatement {
@@ -557,6 +579,13 @@ export class Parser {
 			}
 			this.acceptWord("COLUMN");
 			return [{ action: "ADD", column: this.parseColumnDefinition() }];
+		}
+		if (this.isWord("STORAGE") || this.isWord("ROW_FORMAT")) {
+			const word = this.advance();
+			this.acceptOperator("=");
+			const format = this.parseStorageFormat();
+			if (format === undefined) throw this.error("Expected JSON, COMPACT or PACKED", word);
+			return [{ action: "STORAGE", format }];
 		}
 		if (this.isWord("SESSION_LOCK") || (this.isWord("SESSION") && this.isWord("LOCK", 1))) {
 			this.advance();

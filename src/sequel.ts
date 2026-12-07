@@ -1,5 +1,6 @@
 import { Signal } from "./utility/signal";
-import { RunService } from "@rbxts/services";
+import { HttpService, RunService } from "@rbxts/services";
+import { encodeValue } from "./utility/codec";
 import { t } from "@rbxts/t";
 import type { StorageAdapter } from "./adapters/adapter";
 import { DataStoreAdapter } from "./adapters/datastore";
@@ -9,7 +10,7 @@ import { SchemaBuilder } from "./builders/schema-builder";
 import { Executor } from "./engine/executor";
 import { inferColumns, loadTemplate } from "./engine/template";
 import { Session, Storage } from "./engine/storage";
-import { defaultSequelOptions, type FormatStyle, type StatementKind } from "./enums";
+import { defaultSequelOptions, type FormatStyle, type StatementKind, type StorageFormat } from "./enums";
 import { TableFormatter } from "./format/table-formatter";
 import { compileCreateTable, compileStatement, compileValue, quoteIdentifier } from "./sql/compiler";
 import { Parser } from "./sql/parser";
@@ -46,6 +47,7 @@ const isOptions = t.interface({
 	lockWait: t.optional(t.number),
 	lockRetryInterval: t.optional(t.numberMin(0)),
 	releaseLocksOnClose: t.optional(t.boolean),
+	storage: t.optional(t.union(t.literal("JSON"), t.literal("COMPACT"), t.literal("PACKED"))),
 });
 
 /**
@@ -101,7 +103,16 @@ function resolveOptions(input: SequelOptions | StorageAdapter | string): Resolve
 		lockWait: options.lockWait ?? defaultSequelOptions.lockWait,
 		lockRetryInterval: options.lockRetryInterval ?? defaultSequelOptions.lockRetryInterval,
 		releaseLocksOnClose: options.releaseLocksOnClose ?? defaultSequelOptions.releaseLocksOnClose,
+		storage: options.storage ?? defaultSequelOptions.storage,
 	};
+}
+
+/** Bytes a table takes in each storage format. `packed` is raw bytes; adapters without buffers save it as base64. */
+export interface StorageSize {
+	format: StorageFormat;
+	json: number;
+	compact: number;
+	packed: number;
 }
 
 /**
@@ -325,6 +336,33 @@ export class Sequel extends Connection {
 	public async lockOwner(tableName: string, key: unknown): Promise<Maybe<string>> {
 		const [lockKey] = await this.executor.rowLock(tableName, key);
 		return this.executor.locks.owner(lockKey);
+	}
+
+	/**
+	 * @description How many bytes a table takes in each storage format, measured from its current rows, plus the
+	 * format it uses now. Use it to decide whether COMPACT or PACKED is worth it for a table.
+	 *
+	 * ```ts
+	 * print(await db.storageSize("players")); // { format = "COMPACT", json = 18432, compact = 7310, packed = 4022 }
+	 * ```
+	 */
+	public async storageSize(tableName: string): Promise<StorageSize> {
+		const schema = await this.executor.requireSchema(tableName);
+		const indices: number[] = [];
+		for (let index = 0; index < schema.shards; index++) indices.push(index);
+		const shards = await this.storage.readShards(schema.name, indices);
+		const size: StorageSize = { format: schema.storage ?? "JSON", json: 0, compact: 0, packed: 0 };
+		const measure = (value: unknown): number => {
+			if (typeIs(value, "buffer")) return buffer.len(value);
+			return HttpService.JSONEncode(encodeValue(value)).size();
+		};
+		for (const rows of shards) {
+			if (next(rows)[0] === undefined) continue;
+			size.json += measure(this.storage.encodeAs(rows, "JSON"));
+			size.compact += measure(this.storage.encodeAs(rows, "COMPACT"));
+			size.packed += measure(this.storage.encodeAs(rows, "PACKED"));
+		}
+		return size;
 	}
 
 	/** Every lock this server holds, as `table:key`. */

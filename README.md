@@ -38,6 +38,7 @@ await db.print("SELECT name, coins FROM players ORDER BY coins DESC LIMIT 3");
 - **Safe data across servers**: rows are spread over sharded keys. Every write is an atomic read-modify-write (`UpdateAsync` on DataStores, ETag compare-and-swap on Firebase), so servers merge their changes instead of overwriting each other.
 - **Roblox types**: `VECTOR3`, `VECTOR2`, `COLOR3` and `CFRAME` columns, plus `JSON` columns that can hold Roblox values too.
 - **Buffers**: `BLOB` columns store Luau buffers for compact, packed data.
+- **Storage formats**: each table is saved as `JSON`, `COMPACT` (the default, about a third smaller) or `PACKED` (binary, about 4× smaller). See [Storage formats](#storage-formats).
 - **Readable output**: format any result or the whole database as MySQL-style tables, Markdown, compact text or vertical (`\G`) blocks. `dumpSQL()` gives a `mysqldump`-style backup that restores with `exec`.
 - **Forgiving API**: names ignore case, one parameter doesn't need an array, `where` takes Luau's `~=`, `nil` means `IS NULL`, and Luau tables like `{ X = 1, Y = 2, Z = 3 }` fill vector columns.
 
@@ -431,11 +432,93 @@ try {
 | --- | --- |
 | `<db>/catalog` | The table list and applied migrations. |
 | `<db>/s/<table>` | The table's schema and AUTO_INCREMENT counter. |
-| `<db>/r/<table>/<n>` | Shard `n` of the table's rows, keyed by primary key. |
+| `<db>/r/<table>/<n>` | Shard `n` of the table's rows, keyed by primary key, in the table's storage format. |
+| `<db>/l/<table>/<key>` | A row's session lock. |
 
 DataStore keys use `:` instead of `/` and can be at most 50 characters long, so keep database and table names short there.
 
 A query that pins the primary key (`WHERE id = 5`, `WHERE id IN (1, 2)`) reads only the shards holding those keys. Other queries read every shard of the table in parallel. A DataStore key holds up to 4 MB, so raise `shards` for big tables.
+
+### Storage formats
+
+Each table chooses how its shards are saved. The choice only changes how much space data takes. Queries, results and the API work the same in every format.
+
+```sql
+CREATE TABLE players (...) STORAGE = COMPACT;   -- the default for new tables
+ALTER TABLE players STORAGE = PACKED;           -- rewrites every shard in the new format right away
+```
+
+`new Sequel({ adapter, storage: "PACKED" })` changes the default for new tables. In the schema builder, use `.storage("packed")`.
+
+Here's what one row looks like in each format:
+
+```
+JSON     { "_1": { "userId": 1, "coins": 250, "spawn": { "__type": "Vector3", "value": [0, 10, 0] } } }
+COMPACT  { "format": "compact", "columns": ["coins", "spawn", "userId"], "rows": { "_1": [0, 250, {...}, 1] } }
+PACKED   a buffer: header, column names, tagged bytes per value, checksum
+```
+
+Measured on 200 player rows (`userId`, `coins`, `level`, `spawn VECTOR3`, `done BOOLEAN`):
+
+| Format | Size | vs JSON |
+| --- | --- | --- |
+| `JSON` | 21,000 bytes | |
+| `COMPACT` | 14,040 bytes | 33% smaller |
+| `PACKED` | 5,528 bytes | 74% smaller |
+
+Your numbers depend on your columns. `db.storageSize("players")` measures your own table in all three formats.
+
+#### JSON
+
+Each row is a table of column name to value, the way Sequel saved data before storage formats existed. Tables made before then stay JSON until you change them.
+
+Pros:
+- **Readable everywhere:** the DataStore editor, Open Cloud, Firebase's console, and by hand.
+- **Firebase friendly:** Firebase rules and indexes can see individual fields.
+- **Safe:** one bad value can't hide the rest of the shard.
+
+Cons:
+- **Largest:** every row repeats every column name, and Roblox values carry `__type` tags.
+- **Fewer rows per key:** each 4 MB DataStore key holds the fewest rows, so big tables need more shards.
+
+#### COMPACT (default)
+
+Each row is a list of values in column order. The column names are stored once per shard, and a small number marks which values are missing.
+
+Pros:
+- **Smaller:** usually a third smaller or more than JSON, and more for tables with long column names.
+- **Still JSON:** you can read it in the DataStore editor or Firebase, though values are matched to columns by position.
+- **Barely any cost:** encoding is almost free, and reads are as fast as JSON.
+- **Column changes are safe:** each shard stores its own column list, so adding, dropping or renaming a column can't misalign older rows.
+
+Cons:
+- **Harder to read by hand:** you have to match positions to the column list.
+- **Firebase rules and indexes** can't target single fields.
+
+#### PACKED
+
+The whole shard is one buffer. Each value starts with a 1-byte type tag, which is all a boolean or NULL needs. After the tag, an integer takes 1–8 bytes, `VECTOR3`/`COLOR3` 12, `CFRAME` 48, and strings and buffers their length plus a short prefix. The shard ends with an Adler-32 checksum.
+
+Pros:
+- **Smallest by far:** about 4× smaller than JSON on the sample above. The gain is biggest for Roblox values, booleans and numbers.
+- **More rows per key:** fewer shards are needed, and you stay well under the 4 MB per key and the per-key write limits.
+- **Damage is caught:** a damaged shard fails with `ER_CORRUPT_SHARD` instead of being read wrong.
+- **Exact values:** Roblox values are stored as 32-bit floats, which is what the engine already uses, so they come back exactly.
+
+Cons:
+- **Unreadable outside Sequel:** the DataStore editor and Firebase show a buffer or base64 text. Use `db.dump()` or `db.dumpSQL()` to read it.
+- **More work per write:** each write encodes the whole shard again. That's fast, but more than COMPACT, and it runs again whenever `UpdateAsync` retries.
+- **Shards fail whole:** one damaged byte makes the entire shard unreadable, not just one row. Keep backups with `dumpSQL()`.
+- **Bigger on Firebase:** adapters without buffer support save it as base64, about a third bigger. That still beats the other formats, but Firebase gets no benefit from seeing fields.
+- **Unverified on DataStores:** the buffer path hasn't been checked on every adapter. Use `supportsBuffers: false` on `DataStoreAdapter` if a DataStore ever rejects buffers.
+
+#### Which to use
+
+- **Most games, and player data:** use `COMPACT`. You get most of the savings and keep readable data.
+- **Data you edit in the DataStore editor, or Firebase data with rules or indexes:** use `JSON`.
+- **Big tables, tables near the 4 MB or throughput limits, or many Roblox values and booleans:** use `PACKED`, and keep `dumpSQL()` backups.
+
+Reads accept all three formats, whatever the table is set to. `ALTER TABLE ... STORAGE` rewrites the shards at once, so switching back is always possible.
 
 Things Sequel doesn't do yet: `JOIN`, subqueries, `UNION`, changing a row's primary key with `UPDATE` (delete and insert it instead), and composite primary keys. Indexes in pasted MySQL schemas are accepted and ignored.
 

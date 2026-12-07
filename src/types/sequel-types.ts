@@ -6,6 +6,7 @@ import type {
 	LogicalOperator,
 	SortDirection,
 	StatementKind,
+	StorageFormat,
 } from "../enums";
 import type { StorageAdapter } from "../adapters/adapter";
 import type { Maybe } from "./utility";
@@ -207,6 +208,8 @@ export interface CreateTableStatement {
 	like?: TemplateReference;
 	/** `SESSION_LOCK`: rows can only be written by the server holding their lock (`LOCK table KEY value`). */
 	sessionLock?: boolean;
+	/** `STORAGE = JSON | COMPACT | PACKED`: how the table's shards are saved. */
+	storage?: StorageFormat;
 }
 
 /** `LOCK players KEY ? [WAIT n | NOWAIT]`: takes the session lock on one row's key. */
@@ -255,7 +258,8 @@ export type AlterAction =
 	| { action: "MODIFY"; column: ColumnDefinition }
 	| { action: "RENAME_TABLE"; to: string }
 	| { action: "ADD_LIKE"; template: TemplateReference }
-	| { action: "SESSION_LOCK"; enabled: boolean };
+	| { action: "SESSION_LOCK"; enabled: boolean }
+	| { action: "STORAGE"; format: StorageFormat };
 
 export interface AlterTableStatement {
 	kind: "ALTER_TABLE";
@@ -310,6 +314,8 @@ export interface TableSchema {
 	shards: number;
 	/** Writes need this server to hold the row's session lock. */
 	sessionLock?: boolean;
+	/** How shards are saved. Missing means JSON (tables made before storage formats existed). */
+	storage?: StorageFormat;
 	createdAt: number;
 	updatedAt: number;
 	version: number;
@@ -369,6 +375,8 @@ export interface SequelOptions {
 	lockRetryInterval?: number;
 	/** Release every lock when the server shuts down. On by default. */
 	releaseLocksOnClose?: boolean;
+	/** The storage format for new tables that don't say `STORAGE = ...`. Default `"COMPACT"`. */
+	storage?: StorageFormat;
 }
 
 export interface ResolvedSequelOptions {
@@ -386,6 +394,7 @@ export interface ResolvedSequelOptions {
 	lockWait: number;
 	lockRetryInterval: number;
 	releaseLocksOnClose: boolean;
+	storage: StorageFormat;
 }
 
 export interface FormatOptions {

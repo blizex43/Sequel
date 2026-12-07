@@ -735,6 +735,102 @@ test("buffers in BLOB columns", function()
 	equal(db:rows("DESCRIBE saves"):expect()[2].Type, "BLOB", "template buffer becomes BLOB")
 end)
 
+test("storage formats JSON, COMPACT and PACKED", function()
+	local function roundTrip(db, format)
+		db:query("CREATE TABLE things (id INT PRIMARY KEY, name TEXT, score NUMBER, alive BOOLEAN, at VECTOR3, pose CFRAME, tint COLOR3, data JSON, blob BLOB) SHARDS = 1 STORAGE = " .. format):expect()
+		local pose = CFrame.new(1, 2, 3) * CFrame.Angles(0, math.rad(90), 0)
+		db:table("things"):insert({
+			{ id = 1, name = "", score = -12345678901, alive = false, at = Vector3.new(1.5, -2, 3), pose = pose, tint = Color3.new(1, 0.5, 0), data = { list = { 1, 2, 3 }, nested = { ok = true, bytes = buffer.fromstring("hey") } }, blob = buffer.fromstring(string.char(0, 1)) },
+			{ id = 2, name = "nulls", score = 0.1 },
+			{ id = -3, name = "neg", score = 2 ^ 60, alive = true },
+		}):run():expect()
+		local one = db:first("SELECT * FROM things WHERE id = 1"):expect()
+		equal(one.name, "", format .. " empty string")
+		equal(one.score, -12345678901, format .. " big negative int")
+		equal(one.alive, false, format .. " false")
+		equal(one.at, Vector3.new(1.5, -2, 3), format .. " Vector3")
+		equal(one.pose, pose, format .. " CFrame")
+		equal(one.tint, Color3.new(1, 0.5, 0), format .. " Color3")
+		equal(one.data.list[3], 3, format .. " JSON list")
+		equal(buffer.tostring(one.data.nested.bytes), "hey", format .. " buffer in JSON")
+		equal(buffer.tostring(one.blob), string.char(0, 1), format .. " BLOB")
+		local two = db:first("SELECT * FROM things WHERE id = 2"):expect()
+		equal(two.score, 0.1, format .. " float")
+		equal(two.alive, nil, format .. " NULL boolean")
+		equal(two.at, nil, format .. " NULL vector")
+		equal(db:first("SELECT score FROM things WHERE id = -3"):expect().score, 2 ^ 60, format .. " huge number")
+		db:query("UPDATE things SET name = 'changed', at = NULL WHERE id = 1"):expect()
+		db:transaction(function(trx)
+			trx:query("DELETE FROM things WHERE id = 2"):expect()
+			trx:query("INSERT INTO things (id, name) VALUES (4, 'four')"):expect()
+		end):expect()
+		local names = {}
+		for _, row in db:rows("SELECT name FROM things ORDER BY id"):expect() do
+			table.insert(names, row.name)
+		end
+		equal(table.concat(names, ","), "neg,changed,four", format .. " after writes")
+	end
+
+	for _, supportsBuffers in { true, false } do
+		for _, format in { "JSON", "COMPACT", "PACKED" } do
+			local adapter = MemoryAdapter.new({ supportsBuffers = supportsBuffers })
+			local db = Sequel.new(adapter)
+			roundTrip(db, format)
+			local raw = adapter:get("default/r/things/0")
+			local kind = if typeof(raw) == "buffer" then "PACKED" elseif raw.format == "compact" then "COMPACT" elseif raw.format == "packed" then "PACKED" else "JSON"
+			equal(kind, format, "saved as " .. format)
+			if format == "PACKED" then
+				equal(typeof(raw) == "buffer", supportsBuffers, "PACKED is a buffer only when the adapter supports them")
+			end
+			equal(db:query("SHOW CREATE TABLE things"):expect().rows[1]["Create Table"]:find("STORAGE=" .. format, 1, true) ~= nil, true, "SHOW CREATE TABLE " .. format)
+		end
+	end
+
+	-- Switching formats rewrites every shard and keeps the data.
+	local adapter = MemoryAdapter.new()
+	local db = Sequel.new(adapter)
+	db:query("CREATE TABLE swap (id INT PRIMARY KEY, v VECTOR3) SHARDS = 1 STORAGE = JSON"):expect()
+	db:query("INSERT INTO swap VALUES (1, VECTOR3(1, 2, 3)), (2, NULL)"):expect()
+	for _, format in { "PACKED", "COMPACT", "JSON", "PACKED" } do
+		db:query("ALTER TABLE swap STORAGE = " .. format):expect()
+		equal(db:first("SELECT v FROM swap WHERE id = 1"):expect().v, Vector3.new(1, 2, 3), "data kept through " .. format)
+	end
+	equal(typeof(adapter:get("default/r/swap/0")), "buffer", "converted to PACKED")
+
+	-- A damaged packed shard is reported, not misread.
+	local raw = adapter:get("default/r/swap/0")
+	buffer.writeu8(raw, 6, (buffer.readu8(raw, 6) + 1) % 256)
+	db:clearCache()
+	throws(function()
+		db:rows("SELECT * FROM swap"):expect()
+	end, "ER_CORRUPT_SHARD")
+
+	-- Over 52 columns, COMPACT lists missing positions instead of a bit mask.
+	local columns, values = {}, {}
+	for index = 1, 60 do
+		table.insert(columns, "c" .. index .. " INT")
+	end
+	db:query("CREATE TABLE wide (id INT PRIMARY KEY, " .. table.concat(columns, ", ") .. ") STORAGE = COMPACT"):expect()
+	db:query("INSERT INTO wide (id, c1, c55, c60) VALUES (1, 1, 55, 60)"):expect()
+	local wide = db:first("SELECT * FROM wide"):expect()
+	equal(wide.c55, 55, "column 55")
+	equal(wide.c60, 60, "column 60")
+	equal(wide.c30, nil, "missing column")
+
+	-- storageSize compares the formats on real rows.
+	local sizeDb = Sequel.new(MemoryAdapter.new())
+	sizeDb:query("CREATE TABLE players (userId INT PRIMARY KEY, coins INT, level INT, spawn VECTOR3, done BOOLEAN)"):expect()
+	local rows = {}
+	for index = 1, 200 do
+		table.insert(rows, { userId = index, coins = index * 3, level = index % 50, spawn = Vector3.new(index, 5, -index), done = index % 2 == 0 })
+	end
+	sizeDb:table("players"):insert(rows):run():expect()
+	local size = sizeDb:storageSize("players"):expect()
+	equal(size.format, "COMPACT", "new tables default to COMPACT")
+	equal(size.compact < size.json and size.packed < size.compact, true, "PACKED < COMPACT < JSON")
+	print(string.format("      size of 200 player rows: JSON %d B | COMPACT %d B | PACKED %d B", size.json, size.compact, size.packed))
+end)
+
 test("performance", function()
 	local db = newDb({ shards = 16 })
 	db:query("CREATE TABLE bench (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(16), score INT, team INT)"):expect()

@@ -203,6 +203,7 @@ export const errorCodes = <const>{
 	ER_KEY_TOO_LONG: 9001,
 	ER_PARAMETER_MISSING: 9002,
 	ER_INVALID_OPTIONS: 9003,
+	ER_CORRUPT_SHARD: 1194,
 };
 
 export const defaultSequelOptions = <const>{
@@ -219,12 +220,17 @@ export const defaultSequelOptions = <const>{
 	lockWait: 10,
 	lockRetryInterval: 1,
 	releaseLocksOnClose: true,
+	storage: <"JSON" | "COMPACT" | "PACKED">"COMPACT",
 };
+
+/** How a table's shards are saved. See the README's "Storage formats" section for the trade-offs. */
+export const storageFormats = <const>["JSON", "COMPACT", "PACKED"];
 
 /** The hidden primary key added to tables created without one. */
 export const hiddenRowId = "__rowid";
 
 export type DataType = ArrayUnionViewable<typeof dataTypes>;
+export type StorageFormat = ArrayUnionViewable<typeof storageFormats>;
 export type ComparisonOperator = ArrayUnionViewable<typeof comparisonOperators>;
 export type ArithmeticOperator = ArrayUnionViewable<typeof arithmeticOperators>;
 export type LogicalOperator = ArrayUnionViewable<typeof logicalOperators>;

@@ -1,5 +1,5 @@
 import Object from "@rbxts/object-utils";
-import { dataTypeAliases, type DataType } from "../enums";
+import { dataTypeAliases, type DataType, type StorageFormat } from "../enums";
 import { compileStatement } from "../sql/compiler";
 import type {
 	AlterAction,
@@ -205,6 +205,7 @@ export class CreateTableBuilder {
 	private onlyIfMissing = false;
 	private template: Maybe<TemplateReference>;
 	private locked = false;
+	private format: Maybe<StorageFormat>;
 
 	constructor(
 		private readonly runner: QueryRunner,
@@ -246,6 +247,12 @@ export class CreateTableBuilder {
 		return this;
 	}
 
+	/** How the table's shards are saved: `"JSON"`, `"COMPACT"` or `"PACKED"`. Case doesn't matter. */
+	public storage(format: StorageFormat | Lowercase<StorageFormat>): this {
+		this.format = <StorageFormat>format.upper();
+		return this;
+	}
+
 	public like(template: string | object): this {
 		this.template = isString(template) ? { name: template } : { value: Object.deepCopy(template) };
 		return this;
@@ -262,6 +269,7 @@ export class CreateTableBuilder {
 			shards: this.definition.shardCount,
 			like: this.template,
 			sessionLock: this.locked ? true : undefined,
+			storage: this.format,
 		};
 	}
 
@@ -291,6 +299,12 @@ export class AlterTableBuilder extends ColumnFactory {
 	}
 
 	/** Adds the template keys that aren't columns yet. Safe to run every server start, so new data keys get columns. */
+	/** Changes how the table's shards are saved, and rewrites them in the new format. */
+	public storage(format: StorageFormat | Lowercase<StorageFormat>): this {
+		this.actions.push({ action: "STORAGE", format: <StorageFormat>format.upper() });
+		return this;
+	}
+
 	/** Turns session locking on or off for the table. */
 	public sessionLock(enabled: boolean = true): this {
 		this.actions.push({ action: "SESSION_LOCK", enabled });

@@ -1,10 +1,12 @@
 import Object from "@rbxts/object-utils";
 import type { StorageAdapter } from "../adapters/adapter";
+import type { StorageFormat } from "../enums";
 import type { Catalog, ResolvedSequelOptions, TableSchema } from "../types/sequel-types";
 import type { Maybe } from "../types/utility";
 import { sequelError } from "../utility/errors";
 import { all, toPromise } from "../utility/promise";
 import { isArray, isObject } from "../utility/t-isA";
+import { decodeShard, encodeShard } from "./shard-format";
 
 /** A stored row: column name to encoded value. */
 export type EncodedRow = Record<string, unknown>;
@@ -74,13 +76,57 @@ function normalizeSchema(value: unknown): Maybe<TableSchema> {
 export class Storage {
 	private readonly schemaCache = new Map<string, CacheEntry<Maybe<TableSchema>>>();
 	private readonly shardCache = new Map<string, CacheEntry<ShardRows>>();
+	/** Each table's storage format, kept up to date whenever its schema is read or written. */
+	private readonly formats = new Map<string, StorageFormat>();
 	private readonly separator: string;
+	private readonly supportsBuffers: boolean;
 
 	constructor(
 		public readonly adapter: StorageAdapter,
 		private readonly options: ResolvedSequelOptions,
 	) {
 		this.separator = adapter.keySeparator ?? "/";
+		this.supportsBuffers = adapter.supportsBuffers === true;
+	}
+
+	public formatOf(tableName: string): StorageFormat {
+		return this.formats.get(tableName) ?? "JSON";
+	}
+
+	private encode(tableName: string, rows: ShardRows, format?: StorageFormat): unknown {
+		return encodeShard(rows, format ?? this.formatOf(tableName), this.supportsBuffers);
+	}
+
+	/**
+	 * Decoded shards by the stored value they came from. Adapters that hand back the same object until it's
+	 * replaced (like MemoryAdapter) skip decoding entirely; others return a new value each read and miss.
+	 * Weak keys, so a replaced shard's entry goes away with it.
+	 */
+	private decoded = new WeakMap<object, ShardRows>();
+
+	private decode(stored: unknown): ShardRows {
+		if (!typeIs(stored, "table") && !typeIs(stored, "buffer")) return decodeShard(stored, this.supportsBuffers);
+		const key = <object>stored;
+		const cached = this.decoded.get(key);
+		if (cached) return cached;
+		const rows = decodeShard(stored, this.supportsBuffers);
+		if (rows !== stored) this.decoded.set(key, rows);
+		return rows;
+	}
+
+	/** Decodes for a write: always a fresh table, because the mutator changes it. */
+	private decodeFresh(stored: unknown): ShardRows {
+		return decodeShard(stored, this.supportsBuffers);
+	}
+
+	/** Reads a shard as it's saved, without decoding: for measuring and debugging. */
+	public async readRawShard(tableName: string, index: number): Promise<unknown> {
+		return toPromise(this.adapter.get<unknown>(this.shardKey(tableName, index)));
+	}
+
+	/** What `rows` would be saved as in `format`. */
+	public encodeAs(rows: ShardRows, format: StorageFormat): unknown {
+		return encodeShard(rows, format, this.supportsBuffers);
 	}
 
 	// Keys
@@ -188,6 +234,7 @@ export class Storage {
 	}
 
 	private cacheSchema(tableName: string, schema: Maybe<TableSchema>): void {
+		if (schema) this.formats.set(tableName, schema.storage ?? "JSON");
 		this.schemaCache.set(tableName, { value: schema, expires: os.clock() + this.options.schemaCacheLifetime });
 	}
 
@@ -199,7 +246,7 @@ export class Storage {
 		if (overlay) return overlay;
 		const cached = this.shardCache.get(key);
 		if (cached && cached.expires > os.clock()) return cached.value;
-		const rows = (await toPromise(this.adapter.get<ShardRows>(key))) ?? {};
+		const rows = this.decode(await toPromise(this.adapter.get<unknown>(key)));
 		this.cacheShard(key, rows);
 		return rows;
 	}
@@ -232,14 +279,16 @@ export class Storage {
 		}
 
 		let changed = 0;
-		const updated = await toPromise(
-			this.adapter.update<ShardRows>(key, (current) => {
-				const rows = current ?? {};
+		let latest: ShardRows = {};
+		await toPromise(
+			this.adapter.update<unknown>(key, (current) => {
+				const rows = this.decodeFresh(current);
 				changed = mutator(rows);
-				return rows;
+				latest = rows;
+				return this.encode(tableName, rows);
 			}),
 		);
-		this.cacheShard(key, updated ?? {});
+		this.cacheShard(key, latest);
 		return changed;
 	}
 
@@ -253,9 +302,9 @@ export class Storage {
 		await Promise.all(removals);
 	}
 
-	public async writeShard(tableName: string, index: number, rows: ShardRows): Promise<void> {
+	public async writeShard(tableName: string, index: number, rows: ShardRows, format?: StorageFormat): Promise<void> {
 		const key = this.shardKey(tableName, index);
-		await toPromise(this.adapter.set(key, rows));
+		await toPromise(this.adapter.set(key, this.encode(tableName, rows, format)));
 		this.cacheShard(key, rows);
 	}
 
@@ -269,14 +318,16 @@ export class Storage {
 		for (const entry of session.pending) pending.push(entry);
 		session.clear();
 		for (const [key, entry] of pending) {
-			const updated = await toPromise(
-				this.adapter.update<ShardRows>(key, (current) => {
-					const rows = current ?? {};
+			let latest: ShardRows = {};
+			await toPromise(
+				this.adapter.update<unknown>(key, (current) => {
+					const rows = this.decodeFresh(current);
 					for (const mutator of entry.mutators) mutator(rows);
-					return rows;
+					latest = rows;
+					return this.encode(entry.table, rows);
 				}),
 			);
-			this.cacheShard(key, updated ?? {});
+			this.cacheShard(key, latest);
 			tables.add(entry.table);
 		}
 		const changed: string[] = [];
@@ -293,5 +344,6 @@ export class Storage {
 	public clearCache(): void {
 		this.schemaCache.clear();
 		this.shardCache.clear();
+		this.decoded = new WeakMap();
 	}
 }

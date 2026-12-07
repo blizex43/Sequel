@@ -185,7 +185,7 @@ export function compileCreateTable(schema: TableSchema): string {
 	for (const column of schema.columns) if (!column.hidden) lines.push(`  ${compileColumnDefinition(column, false)}`);
 	const primaryKey = schema.columns.find((column) => column.name === schema.primaryKey);
 	if (primaryKey && !primaryKey.hidden) lines.push(`  PRIMARY KEY (${quoteIdentifier(primaryKey.name)})`);
-	return `CREATE TABLE ${quoteIdentifier(schema.name)} (\n${lines.join(",\n")}\n) SHARDS=${schema.shards}${schema.sessionLock ? " SESSION_LOCK" : ""}`;
+	return `CREATE TABLE ${quoteIdentifier(schema.name)} (\n${lines.join(",\n")}\n) SHARDS=${schema.shards} STORAGE=${schema.storage ?? "JSON"}${schema.sessionLock ? " SESSION_LOCK" : ""}`;
 }
 
 function compileAlterAction(action: AlterAction): string {
@@ -202,6 +202,8 @@ function compileAlterAction(action: AlterAction): string {
 			return `RENAME TO ${quoteIdentifier(action.to)}`;
 		case "SESSION_LOCK":
 			return `SESSION_LOCK = ${action.enabled ? "ON" : "OFF"}`;
+		case "STORAGE":
+			return `STORAGE = ${action.format}`;
 		case "ADD_LIKE":
 			if (action.template.value !== undefined)
 				return inferColumns(action.template.value)
@@ -274,7 +276,7 @@ export function compileStatement(statement: Statement): string {
 				lines.push(`  PRIMARY KEY (${quoteIdentifier(statement.primaryKey)})`);
 			for (const key of statement.uniqueKeys) lines.push(`  UNIQUE KEY (${quoteIdentifier(key)})`);
 			const head = `CREATE TABLE ${statement.ifNotExists ? "IF NOT EXISTS " : ""}${quoteIdentifier(statement.table)}`;
-			const shards = `${statement.shards !== undefined ? ` SHARDS=${statement.shards}` : ""}${statement.sessionLock ? " SESSION_LOCK" : ""}`;
+			const shards = `${statement.shards !== undefined ? ` SHARDS=${statement.shards}` : ""}${statement.storage !== undefined ? ` STORAGE=${statement.storage}` : ""}${statement.sessionLock ? " SESSION_LOCK" : ""}`;
 			if (like !== undefined && like.value === undefined)
 				return `${head} LIKE ${compileTemplateReference(like)}${lines.size() > 0 ? ` (\n${lines.join(",\n")}\n)` : ""}${shards}`;
 			return `${head} (\n${lines.join(",\n")}\n)${shards}`;

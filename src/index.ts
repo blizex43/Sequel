@@ -1,4 +1,4 @@
-export { Sequel, SequelTransaction, PreparedStatement, sql } from "./sequel";
+export { Sequel, SequelTransaction, PreparedStatement, sql, type StorageSize } from "./sequel";
 
 // Storage
 export type { StorageAdapter, RetryOptions } from "./adapters/adapter";

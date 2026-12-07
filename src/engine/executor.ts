@@ -1145,6 +1145,7 @@ export class Executor {
 			autoIncrement: 1,
 			shards: math.clamp(math.floor(statement.shards ?? this.options.shards), 1, this.options.maxShards),
 			sessionLock: statement.sessionLock === true ? true : undefined,
+			storage: statement.storage ?? this.options.storage,
 			createdAt: now,
 			updatedAt: now,
 			version: 1,
@@ -1261,6 +1262,15 @@ export class Executor {
 						for (const definition of latest.columns) if (definition.name === from) definition.name = to;
 						if (latest.primaryKey === from) latest.primaryKey = to;
 					});
+					break;
+				}
+				case "STORAGE": {
+					// Saves the new format, then rewrites every shard in it so the table changes over at once.
+					const format = action.format;
+					schema = await this.storage.updateSchema(schema.name, (latest) => {
+						latest.storage = format;
+					});
+					await this.rewriteShards(schema, () => 0);
 					break;
 				}
 				case "SESSION_LOCK": {
