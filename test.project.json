@@ -1,0 +1,14 @@
+{
+	"name": "SequelTests",
+	"tree": {
+		"$className": "DataModel",
+		"ReplicatedStorage": {
+			"$className": "ReplicatedStorage",
+			"Sequel": { "$path": "model.project.json" }
+		},
+		"ServerScriptService": {
+			"$className": "ServerScriptService",
+			"Tests": { "$path": "tests/luau" }
+		}
+	}
+}

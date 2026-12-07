@@ -1,0 +1,11 @@
+node_modules/
+out/
+*.tsbuildinfo
+*.rbxl
+*.rbxlx
+.env
+Sequel.rbxm
+test.rbxl
+sourcemap.json
+*.rbxm
+.DS_Store

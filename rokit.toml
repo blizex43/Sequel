@@ -1,0 +1,4 @@
+# Tools for building the Luau model and running tests. Install with `rokit install`.
+[tools]
+lune = "lune-org/lune@0.10.5"
+rojo = "rojo-rbx/rojo@7.7.1"

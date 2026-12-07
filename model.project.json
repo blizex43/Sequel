@@ -1,0 +1,35 @@
+{
+	"name": "Sequel",
+	"globIgnorePaths": [
+		"**/package.json",
+		"**/tsconfig.json",
+		"**/*.d.ts",
+		"**/*.md",
+		"**/LICENSE*",
+		"**/*.tsbuildinfo"
+	],
+	"tree": {
+		"$path": "luau",
+		"out": {
+			"$path": "out"
+		},
+		"include": {
+			"$path": "node_modules/roblox-ts/include"
+		},
+		"node_modules": {
+			"$className": "Folder",
+			"@rbxts": {
+				"$className": "Folder",
+				"services": {
+					"$path": "node_modules/@rbxts/services"
+				},
+				"t": {
+					"$path": "node_modules/@rbxts/t"
+				},
+				"object-utils": {
+					"$path": "node_modules/@rbxts/object-utils"
+				}
+			}
+		}
+	}
+}

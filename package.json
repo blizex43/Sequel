@@ -1,0 +1,68 @@
+{
+	"name": "@rbxts/sequel",
+	"version": "0.1.0",
+	"description": "A SQL database for Roblox. Write MySQL-style queries or use the TypeScript API, on DataStores or Firebase.",
+	"main": "out/init.luau",
+	"types": "out/index.d.ts",
+	"files": [
+		"out",
+		"!**/*.tsbuildinfo"
+	],
+	"scripts": {
+		"build": "rbxtsc --rojo model.project.json",
+		"watch": "rbxtsc -w --rojo model.project.json",
+		"build:model": "npm run build && rojo build model.project.json -o Sequel.rbxm",
+		"test": "npm run build && rojo build test.project.json -o test.rbxl && lune run tests/lune/run test.rbxl",
+		"lint": "eslint src",
+		"format": "prettier --write src tests",
+		"prepare": "rbxtsc --rojo model.project.json"
+	},
+	"keywords": [
+		"roblox",
+		"roblox-ts",
+		"rbxts",
+		"luau",
+		"sql",
+		"mysql",
+		"database",
+		"datastore",
+		"firebase",
+		"orm",
+		"query-builder"
+	],
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/blizex43/Sequel.git"
+	},
+	"bugs": {
+		"url": "https://github.com/blizex43/Sequel/issues"
+	},
+	"homepage": "https://github.com/blizex43/Sequel#readme",
+	"author": "blizex43",
+	"license": "ISC",
+	"publishConfig": {
+		"access": "public"
+	},
+	"overrides": {
+		"typescript": "5.5.3"
+	},
+	"dependencies": {
+		"@rbxts/object-utils": "^1.0.4",
+		"@rbxts/services": "^1.6.0",
+		"@rbxts/t": "^3.2.1"
+	},
+	"devDependencies": {
+		"@eslint/js": "^10.0.1",
+		"@rbxts/compiler-types": "^3.0.0-types.0",
+		"@rbxts/types": "^1.0.964",
+		"eslint": "^10.16.0",
+		"eslint-config-prettier": "^10.1.9",
+		"eslint-plugin-prettier": "^5.5.7",
+		"eslint-plugin-roblox-ts": "^1.5.0",
+		"jiti": "^2.7.0",
+		"prettier": "^3.10.2",
+		"roblox-ts": "^3.0.0",
+		"typescript": "5.5.3",
+		"typescript-eslint": "^8.74.0"
+	}
+}
