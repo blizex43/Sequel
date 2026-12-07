@@ -9,6 +9,8 @@ export interface DataStoreAdapterOptions extends RetryOptions {
 	scope?: string;
 	/** Seconds to wait for request budget before sending anyway. */
 	budgetTimeout?: number;
+	/** Save buffers as buffers (DataStores accept them). Set false to save them as base64 text instead. */
+	supportsBuffers?: boolean;
 }
 
 /**
@@ -18,6 +20,7 @@ export interface DataStoreAdapterOptions extends RetryOptions {
 export class DataStoreAdapter implements StorageAdapter {
 	public readonly name = "DataStore";
 	public readonly keySeparator = ":";
+	public readonly supportsBuffers: boolean;
 	public readonly maxKeyLength = 50;
 	public readonly dataStore: DataStore;
 	private readonly retries: number;
@@ -31,6 +34,7 @@ export class DataStoreAdapter implements StorageAdapter {
 		this.retries = options.retries ?? 5;
 		this.retryDelay = options.retryDelay ?? 1;
 		this.budgetTimeout = options.budgetTimeout ?? 10;
+		this.supportsBuffers = options.supportsBuffers ?? true;
 	}
 
 	public async get<T>(key: string): Promise<Maybe<T>> {

@@ -34,6 +34,8 @@ export function inferType(value: unknown): Maybe<[DataType, unknown]> {
 			return ["CFRAME", value];
 		case "DateTime":
 			return ["DATETIME", (<DateTime>value).UnixTimestamp];
+		case "buffer":
+			return ["BLOB", value];
 		case "table":
 			return ["JSON", value];
 	}

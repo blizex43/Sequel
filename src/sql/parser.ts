@@ -1,4 +1,5 @@
 import { dataTypeAliases, reservedWords, type ComparisonOperator, type SortDirection } from "../enums";
+import { fromHex } from "../utility/bytes";
 import type {
 	AlterAction,
 	AlterTableStatement,
@@ -719,6 +720,12 @@ export class Parser {
 			case "string":
 				this.advance();
 				return { kind: "literal", value: token.value };
+			case "hex": {
+				this.advance();
+				const bytes = fromHex(token.value);
+				if (bytes === undefined) throw this.error("Invalid hex literal", token);
+				return { kind: "literal", value: bytes };
+			}
 			case "parameter":
 				this.advance();
 				return token.value === "?"

@@ -2,6 +2,7 @@ import { HttpService as http } from "@rbxts/services";
 import { aggregateFunctions } from "../enums";
 import type { Expression, Row, SqlParameters } from "../types/sequel-types";
 import type { Maybe } from "../types/utility";
+import { fromBase64, fromHex, isBuffer, toBase64, toBuffer, toHex } from "../utility/bytes";
 import { roundHalfAwayFromZero, toJSON } from "../utility/codec";
 import { sequelError } from "../utility/errors";
 import { escapePattern, trim } from "../utility/strings";
@@ -245,7 +246,27 @@ function callFunction(name: string, args: Expression[], context: EvaluationConte
 		case "UPPER":
 			return first === undefined ? undefined : displayValue(first).upper();
 		case "LENGTH":
-			return first === undefined ? undefined : displayValue(first).size();
+		case "OCTET_LENGTH":
+			if (first === undefined) return undefined;
+			return isBuffer(first) ? buffer.len(first) : displayValue(first).size();
+		case "HEX": {
+			if (first === undefined) return undefined;
+			if (isBuffer(first)) return toHex(first);
+			if (isNumber(first)) return string.format("%X", math.floor(first));
+			return toHex(buffer.fromstring(displayValue(first)));
+		}
+		case "UNHEX":
+			return first === undefined ? undefined : fromHex(displayValue(first));
+		case "TO_BASE64":
+			return first === undefined
+				? undefined
+				: toBase64(toBuffer(first) ?? buffer.fromstring(displayValue(first)));
+		case "FROM_BASE64":
+			return first === undefined ? undefined : fromBase64(displayValue(first));
+		case "BINARY":
+			return first === undefined ? undefined : (toBuffer(first) ?? buffer.fromstring(displayValue(first)));
+		case "TO_STRING":
+			return first === undefined ? undefined : isBuffer(first) ? buffer.tostring(first) : displayValue(first);
 		case "CHAR_LENGTH": {
 			if (first === undefined) return undefined;
 			const text = displayValue(first);

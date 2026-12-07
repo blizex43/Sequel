@@ -9,7 +9,13 @@ import type { StorageAdapter } from "./adapter";
 export class MemoryAdapter implements StorageAdapter {
 	public readonly name = "Memory";
 	public readonly keySeparator = "/";
+	public readonly supportsBuffers: boolean;
 	private readonly store = new Map<string, unknown>();
+
+	/** @param options `supportsBuffers: false` stores buffers as base64 text, the way JSON storage like Firebase does. */
+	constructor(options: { supportsBuffers?: boolean } = {}) {
+		this.supportsBuffers = options.supportsBuffers ?? true;
+	}
 
 	/** Returns the stored value itself, without copying: don't change it. Sequel only reads what `get` returns. */
 	public get<T>(key: string): Maybe<T> {

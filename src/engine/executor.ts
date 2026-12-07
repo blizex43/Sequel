@@ -23,6 +23,7 @@ import type {
 import type { Maybe } from "../types/utility";
 import { decodeValue, encodeValue, fromJSON, roundHalfAwayFromZero } from "../utility/codec";
 import { sequelError } from "../utility/errors";
+import { isBuffer } from "../utility/bytes";
 import { decodeKey, encodeKey, shardOf } from "../utility/keys";
 import { all } from "../utility/promise";
 import { textWidth } from "../utility/strings";
@@ -392,16 +393,17 @@ export class Executor {
 		for (const column of schema.columns) {
 			const stored = encoded[column.name];
 			const value = stored !== undefined ? stored : column.defaultValue;
-			if (value !== undefined) row[column.name] = isObject(value) ? decodeValue(value) : value;
+			if (value !== undefined) row[column.name] = isObject(value) || isBuffer(value) ? decodeValue(value) : value;
 		}
 		return row;
 	}
 
 	private encodeRow(schema: TableSchema, row: Row): EncodedRow {
 		const encoded: EncodedRow = {};
+		const keepBuffers = this.storage.adapter.supportsBuffers === true;
 		for (const column of schema.columns) {
 			const value = row[column.name];
-			if (value !== undefined) encoded[column.name] = encodeValue(value);
+			if (value !== undefined) encoded[column.name] = encodeValue(value, keepBuffers);
 		}
 		return encoded;
 	}
@@ -493,6 +495,23 @@ export class Executor {
 				return parts
 					? new Color3(parts[0], parts[1], parts[2])
 					: fail(`Incorrect Color3 value for column '${column.name}'`, undefined);
+			}
+			case "BLOB": {
+				let bytes: Maybe<buffer>;
+				if (kind === "buffer") bytes = <buffer>value;
+				else if (isString(value)) bytes = buffer.fromstring(value);
+				else if (isNumber(value) || isBoolean(value)) bytes = buffer.fromstring(displayValue(value));
+				if (bytes === undefined)
+					return fail(
+						`Incorrect binary value for column '${column.name}': expected a buffer or string`,
+						undefined,
+					);
+				if (column.length !== undefined && buffer.len(bytes) > column.length) {
+					const cut = buffer.create(column.length);
+					buffer.copy(cut, 0, bytes, 0, column.length);
+					return fail(`Data too long for column '${column.name}'`, cut, "ER_DATA_TOO_LONG");
+				}
+				return bytes;
 			}
 			case "CFRAME": {
 				if (kind === "CFrame") return value;

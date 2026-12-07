@@ -37,6 +37,7 @@ await db.print("SELECT name, coins FROM players ORDER BY coins DESC LIMIT 3");
 - **Two ways to write queries**: SQL text (inline, `sql` template literals, or `.sql.ts` files) or the chainable builder API. Builders can also give you their SQL with `toSQL()`.
 - **Safe data across servers**: rows are spread over sharded keys. Every write is an atomic read-modify-write (`UpdateAsync` on DataStores, ETag compare-and-swap on Firebase), so servers merge their changes instead of overwriting each other.
 - **Roblox types**: `VECTOR3`, `VECTOR2`, `COLOR3` and `CFRAME` columns, plus `JSON` columns that can hold Roblox values too.
+- **Buffers**: `BLOB` columns store Luau buffers for compact, packed data.
 - **Readable output**: format any result or the whole database as MySQL-style tables, Markdown, compact text or vertical (`\G`) blocks. `dumpSQL()` gives a `mysqldump`-style backup that restores with `exec`.
 - **Forgiving API**: names ignore case, one parameter doesn't need an array, `where` takes Luau's `~=`, `nil` means `IS NULL`, and Luau tables like `{ X = 1, Y = 2, Z = 3 }` fill vector columns.
 
@@ -205,6 +206,32 @@ export = `
   - `CREATE TABLE players LIKE ?` takes the data as a parameter.
   - In the schema builder, use `.like(defaultData)` and `.addColumnsLike(defaultData)`.
 - **Preview:** `db.inferColumns(defaultData)` returns the columns without creating anything.
+
+### Buffers
+
+`BLOB` columns hold Luau buffers. Use them to save packed data, such as an inventory or a build plot, in far fewer bytes than JSON.
+
+```ts
+await db.query("CREATE TABLE IF NOT EXISTS plots (userId BIGINT PRIMARY KEY, layout BLOB, flags VARBINARY(8) DEFAULT X'00')");
+
+const layout = buffer.create(4);
+buffer.writeu16(layout, 0, 513);
+await db.query("INSERT INTO plots (userId, layout) VALUES (?, ?)", [player.UserId, layout]);
+
+const plot = await db.first<{ layout: buffer }>("SELECT layout FROM plots WHERE userId = ?", player.UserId);
+buffer.readu16(plot!.layout, 0); // 513
+```
+
+- **Copies:** buffers are copied on the way in and out. Changing a buffer after saving it, or changing one from a result, never changes the stored data.
+- **Storage:**
+  - `DataStoreAdapter` and `MemoryAdapter` keep buffers as they are.
+  - `FirebaseAdapter` and any adapter without `supportsBuffers` save them as base64 text, about a third bigger.
+  - Pass `supportsBuffers: false` to `DataStoreAdapter` to use base64 there too.
+- **Comparing:** buffers compare byte by byte, and a string compares against its bytes. `HEX`, `UNHEX`, `TO_BASE64` and `FROM_BASE64` convert both ways. `LENGTH` counts bytes.
+- **Output:** the formatter shows buffers as hex (`0x00FF…`), and `dumpSQL` writes them as `X'..'` literals.
+- **Templates:** a buffer value in a `LIKE` template becomes a `BLOB` column.
+- **Keys:** don't use a `BLOB` as a primary key. Keep blobs small: one shard has to fit in a single DataStore key (4 MB).
+
 
 ### Session locking
 
@@ -376,8 +403,9 @@ const text = new TableFormatter()
 | `JSON` | tables | Can contain Roblox values. |
 | `DATETIME`, `TIMESTAMP` | Unix seconds | `DateTime` values are converted. |
 | `VECTOR3`, `VECTOR2`, `COLOR3`, `CFRAME` | Roblox values | Write them in SQL with `VECTOR3(x, y, z)`, `COLOR3(r, g, b)`, `COLOR3RGB(r, g, b)`, `CFRAME(...)`. |
+| `BLOB`, `BUFFER`, `VARBINARY(n)`, `BINARY(n)` | Luau buffers | Strings are stored as their bytes. `(n)` caps the size in bytes. Write literals as `X'00FF'` or `0x00FF`. |
 
-Functions: `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, `LOWER`, `UPPER`, `LENGTH`, `CHAR_LENGTH`, `CONCAT`, `SUBSTRING`, `TRIM`, `REPLACE`, `ABS`, `ROUND`, `FLOOR`, `CEIL`, `MOD`, `POW`, `SQRT`, `GREATEST`, `LEAST`, `COALESCE`, `IFNULL`, `NULLIF`, `IF`, `NOW`, `UNIX_TIMESTAMP`, `MAGNITUDE`, and `VALUES()` in `ON DUPLICATE KEY UPDATE`.
+Functions: `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, `LOWER`, `UPPER`, `LENGTH`, `CHAR_LENGTH`, `CONCAT`, `SUBSTRING`, `TRIM`, `REPLACE`, `ABS`, `ROUND`, `FLOOR`, `CEIL`, `MOD`, `POW`, `SQRT`, `GREATEST`, `LEAST`, `COALESCE`, `IFNULL`, `NULLIF`, `IF`, `NOW`, `UNIX_TIMESTAMP`, `MAGNITUDE`, `HEX`, `UNHEX`, `TO_BASE64`, `FROM_BASE64`, `BINARY`, `TO_STRING`, and `VALUES()` in `ON DUPLICATE KEY UPDATE`.
 
 The package also exports utility types: `Maybe<T>`, `ArrayUnionViewable<T>`, `EnumObject`, `If`, `DeepReadonly`, `DeepWritable`, `DeepPartial`, `RequiredKeys`, `OptionalKeys`, `Awaitable`, `ValueOf`, `StringKeys`, `KeysOfType`, `NonEmptyArray`, `Expand` and `WithRequired`.
 

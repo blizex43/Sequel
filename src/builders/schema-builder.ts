@@ -129,6 +129,20 @@ abstract class ColumnFactory {
 		return this.column(name, "JSON");
 	}
 
+	/** Raw bytes (a Luau buffer). `maxBytes` caps the size, like VARBINARY(n). */
+	public blob(name: string, maxBytes?: number): ColumnBuilder {
+		return this.column(name, "BLOB", maxBytes);
+	}
+
+	/** Raw bytes with a size cap, like MySQL's VARBINARY(n). */
+	public varbinary(name: string, maxBytes: number): ColumnBuilder {
+		return this.column(name, "BLOB", maxBytes);
+	}
+
+	public buffer(name: string, maxBytes?: number): ColumnBuilder {
+		return this.column(name, "BLOB", maxBytes);
+	}
+
 	/** Unix time in seconds. DateTime values are converted when stored. */
 	public datetime(name: string): ColumnBuilder {
 		return this.column(name, "DATETIME");

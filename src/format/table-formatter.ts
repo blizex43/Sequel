@@ -4,7 +4,15 @@ import type { Maybe } from "../types/utility";
 import { pad, plural, textWidth, truncate } from "../utility/strings";
 import { isNumber, isString } from "../utility/t-isA";
 import { formatElapsed } from "../utility/time";
+import { isBuffer, toHex } from "../utility/bytes";
 import { displayValue } from "../utility/values";
+
+/** Display text for a cell. Buffers show as hex, reading only the bytes that fit. */
+function cellText(value: unknown, nullText: string, maxWidth: number): string {
+	if (!isBuffer(value)) return displayValue(value, nullText);
+	const fit = math.max(math.floor((maxWidth - 2) / 2), 1);
+	return `0x${toHex(value, fit + 1)}`;
+}
 
 const styleSet = new Set<string>(formatStyles);
 
@@ -179,7 +187,10 @@ export class TableFormatter {
 		const cells = this.rows.map((row) =>
 			this.columns.map(
 				(column) =>
-					truncate(displayValue(row[column], this.nullText), this.maxColumnWidth).gsub("\n", "\\n")[0],
+					truncate(cellText(row[column], this.nullText, this.maxColumnWidth), this.maxColumnWidth).gsub(
+						"\n",
+						"\\n",
+					)[0],
 			),
 		);
 		switch (this.style) {

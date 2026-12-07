@@ -1,7 +1,7 @@
 import { sequelError } from "../utility/errors";
 import type { Maybe } from "../types/utility";
 
-export type TokenKind = "word" | "quoted" | "number" | "string" | "operator" | "parameter" | "eof";
+export type TokenKind = "word" | "quoted" | "number" | "string" | "hex" | "operator" | "parameter" | "eof";
 
 export interface Token {
 	kind: TokenKind;
@@ -75,6 +75,12 @@ function isDigit(code: Maybe<number>): boolean {
 	return code !== undefined && code >= Byte.Zero && code <= Byte.Nine;
 }
 
+function isHexDigit(code: Maybe<number>): boolean {
+	return (
+		code !== undefined && ((code >= 48 && code <= 57) || (code >= 65 && code <= 70) || (code >= 97 && code <= 102))
+	);
+}
+
 function isWordStart(code: Maybe<number>): boolean {
 	return (
 		code !== undefined &&
@@ -120,6 +126,24 @@ export class Lexer {
 			} else if (code === Byte.Slash && following === Byte.Star) {
 				const [, finish] = source.find("*/", this.position + 2, true);
 				this.position = finish !== undefined ? finish + 1 : this.length + 1;
+			} else if (
+				code === 48 &&
+				(following === 120 || following === 88) &&
+				isHexDigit(string.byte(source, this.position + 2)[0])
+			) {
+				// 0x1F2E: a binary literal.
+				const start = this.position;
+				this.position += 2;
+				while (isHexDigit(string.byte(source, this.position)[0])) this.position++;
+				this.push("hex", source.sub(start + 2, this.position - 1), start);
+			} else if ((code === 120 || code === 88) && following === Byte.SingleQuote) {
+				// X'1F2E': a binary literal.
+				const start = this.position;
+				const [finish] = source.find("'", this.position + 2, true);
+				if (finish === undefined)
+					throw sequelError("ER_PARSE_ERROR", `Unterminated hex literal at position ${start}`);
+				this.push("hex", source.sub(this.position + 2, finish - 1), start);
+				this.position = finish + 1;
 			} else if (isDigit(code) || (code === Byte.Dot && isDigit(following))) {
 				this.readNumber();
 			} else if (isWordStart(code)) {

@@ -690,6 +690,51 @@ test("session locks keep a row to one server", function()
 	serverA:unlockAll():expect()
 end)
 
+test("buffers in BLOB columns", function()
+	for _, supportsBuffers in { true, false } do
+		local db = Sequel.new(MemoryAdapter.new({ supportsBuffers = supportsBuffers }))
+		db:query("CREATE TABLE plots (id INT PRIMARY KEY, layout BLOB, flags VARBINARY(2) DEFAULT X'00FF', extra JSON)"):expect()
+
+		local layout = buffer.create(6)
+		buffer.writeu16(layout, 0, 513)
+		buffer.writef32(layout, 2, 1.5)
+		db:query("INSERT INTO plots (id, layout, extra) VALUES (1, ?, ?)", { layout, { tag = buffer.fromstring("hi") } }):expect()
+		buffer.writeu16(layout, 0, 0) -- changing the original must not change what was saved
+
+		local plot = db:first("SELECT * FROM plots WHERE id = 1"):expect()
+		equal(typeof(plot.layout), "buffer", "comes back as a buffer")
+		equal(buffer.readu16(plot.layout, 0), 513, "bytes kept")
+		equal(buffer.readf32(plot.layout, 2), 1.5, "float kept")
+		equal(buffer.tostring(plot.flags), string.char(0, 255), "X'' default")
+		equal(buffer.tostring(plot.extra.tag), "hi", "buffer inside JSON")
+		buffer.writeu16(plot.layout, 0, 0) -- changing a result must not change stored data
+		equal(buffer.readu16(db:first("SELECT layout FROM plots"):expect().layout, 0), 513, "results are copies")
+
+		local info = db:first("SELECT LENGTH(layout) AS size, HEX(flags) AS hex, TO_BASE64(flags) AS b64 FROM plots"):expect()
+		equal(info.size, 6, "LENGTH counts bytes")
+		equal(info.hex, "00FF", "HEX")
+		equal(info.b64, "AP8=", "TO_BASE64")
+		equal(#db:rows("SELECT id FROM plots WHERE flags = 0x00FF"):expect(), 1, "0x literal equality")
+		equal(#db:rows("SELECT id FROM plots WHERE flags = UNHEX('00ff')"):expect(), 1, "UNHEX")
+		equal(#db:rows("SELECT id FROM plots WHERE FROM_BASE64('AP8=') = flags"):expect(), 1, "FROM_BASE64")
+
+		throws(function()
+			db:query("UPDATE plots SET flags = X'010203' WHERE id = 1"):expect()
+		end, "ER_DATA_TOO_LONG")
+		db:query("UPDATE plots SET flags = 'ab' WHERE id = 1"):expect()
+		equal(buffer.tostring(db:first("SELECT flags FROM plots"):expect().flags), "ab", "strings become bytes")
+
+		local text = db:format("SELECT id, flags FROM plots"):expect()
+		equal(text:find("0x6162", 1, true) ~= nil, true, "formatter shows hex")
+		local dump = db:dumpSQL():expect()
+		equal(dump:find("X'6162'", 1, true) ~= nil, true, "dumpSQL writes X'' literals")
+	end
+
+	local db = newDb()
+	db:query("CREATE TABLE saves LIKE ? (id INT PRIMARY KEY)", { { data = buffer.create(4) } }):expect()
+	equal(db:rows("DESCRIBE saves"):expect()[2].Type, "BLOB", "template buffer becomes BLOB")
+end)
+
 test("performance", function()
 	local db = newDb({ shards = 16 })
 	db:query("CREATE TABLE bench (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(16), score INT, team INT)"):expect()

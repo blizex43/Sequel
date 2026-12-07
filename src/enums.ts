@@ -13,6 +13,7 @@ export const dataTypes = <const>[
 	"VECTOR2",
 	"COLOR3",
 	"CFRAME",
+	"BLOB",
 ];
 
 /** Every name the parser accepts for a column type, mapped to the type Sequel stores. */
@@ -41,6 +42,14 @@ export const dataTypeAliases: Readonly<Record<string, ArrayUnionViewable<typeof 
 	JSON: "JSON",
 	DATETIME: "DATETIME",
 	TIMESTAMP: "DATETIME",
+	BLOB: "BLOB",
+	TINYBLOB: "BLOB",
+	MEDIUMBLOB: "BLOB",
+	LONGBLOB: "BLOB",
+	BINARY: "BLOB",
+	VARBINARY: "BLOB",
+	BYTEA: "BLOB",
+	BUFFER: "BLOB",
 	VECTOR3: "VECTOR3",
 	VECTOR2: "VECTOR2",
 	COLOR3: "COLOR3",

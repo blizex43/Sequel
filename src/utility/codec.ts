@@ -1,5 +1,6 @@
 import { HttpService as http } from "@rbxts/services";
 import type { Maybe } from "../types/utility";
+import { copyBuffer, fromBase64, isBuffer, toBase64 } from "./bytes";
 import { isArray, isNumber, isObject, isString } from "./t-isA";
 
 const typeField = "__type";
@@ -9,8 +10,12 @@ const valueField = "value";
  * @description Converts a value into plain JSON-safe data for storage. Roblox types become tagged tables:
  * `Vector3.new(1, 2, 3)` is stored as `{ __type = "Vector3", value = { 1, 2, 3 } }`.
  */
-export function encodeValue(value: unknown): unknown {
+export function encodeValue(value: unknown, keepBuffers: boolean = false): unknown {
 	switch (typeOf(value)) {
+		case "buffer": {
+			const bytes = <buffer>value;
+			return keepBuffers ? copyBuffer(bytes) : { [typeField]: "buffer", [valueField]: toBase64(bytes) };
+		}
 		case "Vector3": {
 			const vector = <Vector3>value;
 			return { [typeField]: "Vector3", [valueField]: [vector.X, vector.Y, vector.Z] };
@@ -29,7 +34,7 @@ export function encodeValue(value: unknown): unknown {
 		}
 		case "table": {
 			const encoded: Record<string | number, unknown> = {};
-			for (const [key, child] of pairs(<object>value)) encoded[<string>key] = encodeValue(child);
+			for (const [key, child] of pairs(<object>value)) encoded[<string>key] = encodeValue(child, keepBuffers);
 			return encoded;
 		}
 		default:
@@ -41,10 +46,12 @@ export function encodeValue(value: unknown): unknown {
  * @description Reverses `encodeValue`, rebuilding Roblox types from their tagged tables.
  */
 export function decodeValue(value: unknown): unknown {
+	if (isBuffer(value)) return copyBuffer(value);
 	if (!isObject(value)) return value;
 	const record = <Record<string, unknown>>value;
 	const tag = record[typeField];
 	const components = record[valueField];
+	if (tag === "buffer" && isString(components)) return fromBase64(components) ?? buffer.create(0);
 	if (isString(tag) && isArray(components)) {
 		const c = <number[]>components;
 		switch (tag) {

@@ -13,6 +13,11 @@ export interface StorageAdapter {
 	readonly keySeparator: string;
 	/** The longest key the storage accepts. DataStores allow 50 characters. */
 	readonly maxKeyLength?: number;
+	/**
+	 * Whether the storage keeps Luau buffers as they are. When false (the default), buffers in rows are saved as
+	 * base64 text inside a tagged table, which any JSON storage can hold.
+	 */
+	readonly supportsBuffers?: boolean;
 
 	get<T>(key: string): Awaitable<Maybe<T>>;
 	set<T>(key: string, value: T): Awaitable<void>;

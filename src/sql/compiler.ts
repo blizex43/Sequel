@@ -10,6 +10,7 @@ import type {
 	TemplateReference,
 } from "../types/sequel-types";
 import { inferColumns } from "../engine/template";
+import { toHex } from "../utility/bytes";
 import { decodeValue, toJSON } from "../utility/codec";
 import { formatNumber } from "../utility/values";
 import { isBoolean, isNumber, isObject, isString } from "../utility/t-isA";
@@ -68,6 +69,8 @@ export function compileValue(value: unknown): string {
 			const components = (<CFrame>value).GetComponents();
 			return `CFRAME(${components.map((component) => formatNumber(component)).join(", ")})`;
 		}
+		case "buffer":
+			return `X'${toHex(<buffer>value)}'`;
 	}
 	if (isObject(value)) return quoteString(toJSON(value));
 	return quoteString(tostring(value));

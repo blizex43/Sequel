@@ -1,4 +1,5 @@
 import type { Maybe } from "../types/utility";
+import { buffersEqual, compareBuffers, isBuffer, toBuffer, toHex } from "./bytes";
 import { isRobloxValue, toJSON } from "./codec";
 import { isBoolean, isNumber, isObject, isString } from "./t-isA";
 
@@ -33,6 +34,11 @@ export function compareValues(a: unknown, b: unknown): number {
 	if (a === b) return 0;
 	if (a === undefined) return -1;
 	if (b === undefined) return 1;
+	if (isBuffer(a) || isBuffer(b)) {
+		const bytesA = toBuffer(a);
+		const bytesB = toBuffer(b);
+		if (bytesA && bytesB) return compareBuffers(bytesA, bytesB);
+	}
 	const numberA = isNumber(a) || isBoolean(a) ? toNumber(a) : isNumber(b) ? toNumber(a) : undefined;
 	const numberB = isNumber(b) || isBoolean(b) ? toNumber(b) : isNumber(a) ? toNumber(b) : undefined;
 	if (numberA !== undefined && numberB !== undefined) return numberA < numberB ? -1 : numberA > numberB ? 1 : 0;
@@ -51,6 +57,12 @@ export function compareValues(a: unknown, b: unknown): number {
 export function valueEquals(a: unknown, b: unknown): boolean {
 	if (a === b) return true;
 	if (a === undefined || b === undefined) return false;
+	if (isBuffer(a) || isBuffer(b)) {
+		// Binary compares by bytes, and a string compares against its bytes, like MySQL.
+		const bytesA = toBuffer(a);
+		const bytesB = toBuffer(b);
+		return bytesA !== undefined && bytesB !== undefined && buffersEqual(bytesA, bytesB);
+	}
 	if (isNumber(a) || isNumber(b) || isBoolean(a) || isBoolean(b)) {
 		const numberA = toNumber(a);
 		const numberB = toNumber(b);
@@ -69,6 +81,7 @@ export function displayValue(value: unknown, nullText: string = "NULL"): string 
 	if (isBoolean(value)) return value ? "true" : "false";
 	if (isNumber(value)) return formatNumber(value);
 	if (isRobloxValue(value)) return `${typeOf(value)}(${tostring(value)})`;
+	if (isBuffer(value)) return `0x${toHex(value)}`;
 	if (isObject(value)) {
 		const [success, encoded] = pcall(() => toJSON(value));
 		return success ? encoded : tostring(value);
